@@ -25,8 +25,9 @@ firmware/GuvenlikAlarm.bin                   hazır derlenmiş dosya
 ```
 
 ## Hızlı başlatma (tek tık)
-`calistir.bat` dosyasına çift tıklayın: önce STM32 kartı programlanır (`firmware/*.bin`), ardından
-`venv` içindeki Python ile `app/main.py` açılır. `venv` yoksa otomatik kurulur.
+`calistir.bat` dosyasına çift tıklayın. Sırasıyla: Python yoksa kurar (winget / python.org, yönetici izni gerekmez),
+`venv` + `requirements.txt` kurar, STM32 kartı programlar (ST-LINK ya da NOD_G491RE diskine kopyalayarak),
+`app/main.py`'yi açar ve program kapanınca `app/rapor.py` ile raporu gösterir.
 
 ## Kurulum
 ```powershell
