@@ -24,6 +24,10 @@ firmware/GuvenlikAlarm/                      STM32CubeIDE projesi (HAL, C)
 firmware/GuvenlikAlarm.bin                   hazır derlenmiş dosya
 ```
 
+## Hızlı başlatma (tek tık)
+`calistir.bat` dosyasına çift tıklayın: önce STM32 kartı programlanır (`firmware/*.bin`), ardından
+`venv` içindeki Python ile `app/main.py` açılır. `venv` yoksa otomatik kurulur.
+
 ## Kurulum
 ```powershell
 python -m venv venv
