@@ -30,7 +30,11 @@ class STM32Baglanti:
         if port is None:
             raise RuntimeError("STM32 bulunamadı. Kartı USB ile bağlayın ya da --sim ile çalıştırın.")
         self.port = port
-        self.ser = serial.Serial(port, baud, timeout=0.1)
+        try:
+            self.ser = serial.Serial(port, baud, timeout=0.1)
+        except serial.SerialException:
+            raise SystemExit(f"\n[HATA] {port} portu açılamadı: programın başka bir kopyası açık olabilir.\n"
+                             "       Açık olan kamera penceresini q ile kapatıp tekrar deneyin.")
         self.gelen = queue.Queue()
         self._calisiyor = True
         threading.Thread(target=self._oku, daemon=True).start()

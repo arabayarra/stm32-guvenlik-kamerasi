@@ -72,6 +72,11 @@ if defined NOD (
   if errorlevel 1 goto hata_kart
   echo       Kart kendini programliyor, 8 sn bekleniyor...
   ping -n 9 127.0.0.1 >nul
+  if exist "%NOD%\FAIL.TXT" (
+    echo [HATA] Kart yuklemeyi reddetti:
+    type "%NOD%\FAIL.TXT"
+    goto hata_kart
+  )
   goto uygulama
 )
 echo [UYARI] Kart bulunamadi (USB takili mi?). Kart programlanmadan devam ediliyor.
@@ -102,6 +107,7 @@ exit /b 0
 
 :hata_kart
 echo [HATA] Kart programlanamadi. USB kablosunu cikarip takin, tekrar deneyin.
+echo        (Programlama sirasinda kabloyu cikarmayin.)
 pause
 exit /b 1
 
