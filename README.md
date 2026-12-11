@@ -1,12 +1,21 @@
 # Akıllı Güvenlik Kamerası (STM32 + OpenCV + MongoDB)
 
-Kamera görüntüsünde **hareket algılayan** bir güvenlik sistemi. Sistem, **NUCLEO-G491RE** kartındaki
-mavi USER butonu ile kurulur/çözülür. Sistem kuruluyken hareket görülürse kartın LED'i alarm verir,
-fotoğraf kaydedilir ve olay **MongoDB**'ye yazılır.
+Kamera görüntüsünde **hareket** algılayan ve hareket olunca **insan olup olmadığını** (yapay zeka ile
+yüz algılama) kontrol eden bir güvenlik sistemi. Sistem **NUCLEO-G491RE** kartındaki mavi USER butonu,
+klavye veya **web paneli** ile kurulur/kapatılır.
+
+Sistem kuruluyken:
+* **İnsan** algılanırsa → kartın LED'i alarm verir, fotoğraf çekilir, olay MongoDB'ye `insan` olarak yazılır.
+* Sadece **hareket** varsa (perde, ışık değişimi…) → alarm verilmez, olay `hareket` olarak kaydedilir.
+* Tarayıcıda **http://localhost:5000** adresinde canlı **kontrol paneli** açılır: canlı görüntü, istatistik,
+  saatlik grafik, alarm fotoğrafları ve "Sistemi Kur / Kapat" butonları (komut web → Python → STM32 gider).
+
+Ekran gerçek bir güvenlik kamerası gibidir: REC göstergesi, saat, alarmda yanıp sönen kırmızı çerçeve,
+odadaki hareketi gösteren **ısı haritası** ve STM32 durum paneli.
 
 | Bileşen | Projede nasıl kullanıldı |
 |---|---|
-| **Kamera** | OpenCV ile görüntü alma, MOG2 arka plan çıkarma, morfolojik işlem, kontur ile hareketli bölge tespiti |
+| **Kamera** | OpenCV ile görüntü alma, MOG2 arka plan çıkarma ile hareket, **YuNet derin öğrenme modeli ile yüz (insan) algılama**, hareket ısı haritası |
 | **STM32** | Seri port (pyserial) ile iki yönlü haberleşme: kart → PC buton olayları/durum, PC → kart ALARM komutu, LED kontrolü |
 | **NoSQL** | MongoDB (`guvenlik_kamerasi.olaylar` koleksiyonu). Sunucu yoksa aynı API'li gömülü **MontyDB** |
 | **venv** | `venv/` sanal ortamı |
@@ -14,10 +23,14 @@ fotoğraf kaydedilir ve olay **MongoDB**'ye yazılır.
 
 ## Klasör yapısı
 ```
-app/main.py             ana program (kamera + hareket algılama + alarm)
+app/main.py             ana program: kamera döngüsü, alarm kararı
+app/algilama.py         hareket algılama, ısı haritası, insan (yüz) algılama, kamera okuyucu
+app/hud.py              güvenlik kamerası ekran tasarımı
+app/web.py              web paneli (Flask) + templates/panel.html
 app/stm32_baglanti.py   seri port haberleşmesi + simülasyon
 app/veritabani.py       MongoDB / MontyDB katmanı
 app/rapor.py            veri tabanından rapor okuma
+models/                 YuNet yüz algılama modeli (OpenCV Zoo, MIT lisans)
 firmware/GuvenlikAlarm/                      STM32CubeIDE projesi (HAL, C)
    GuvenlikAlarm.ioc                         CubeMX pin/saat ayarları
    Core/Src/main.c                           kart programı (USER CODE bölümleri)
@@ -53,14 +66,19 @@ Sonra `Project > Build All` (0 error, 0 warning) ve **Run** (yeşil ok) ile kart
 
 ## Çalıştırma
 ```powershell
-python app/main.py          # kart takılıyken (COM port otomatik bulunur)
-python app/main.py --sim    # kart yokken simülasyon (b tuşu = karttaki buton)
-python app/rapor.py         # kayıtlı olayların raporu
+python app/main.py                        # kart takılıyken (COM port otomatik bulunur)
+python app/main.py --sim                  # kart yokken simülasyon (b tuşu = karttaki buton)
+python app/main.py --her-harekette-alarm  # insan algılama kapalı, her harekette alarm
+python app/main.py --web-yok              # web paneli olmadan
+python app/rapor.py                       # kayıtlı olayların raporu
 ```
-Tuşlar: `a` = PC'den sistemi kur/çöz, `q` = çıkış.
+Tuşlar: `a` = sistemi kur/kapat, `h` = ısı haritası aç/kapa, `q` = çıkış.
+Web paneli program açılınca tarayıcıda kendiliğinden açılır: http://localhost:5000
 
-**Demo:** mavi butona bas → LED nabız gibi yanıp sönmeye başlar (KURULU) → kameranın önünde el salla →
-LED hızlı yanıp söner, ekranda ALARM yazar, `veri/kareler/` içine fotoğraf düşer → `python app/rapor.py`.
+**Demo:** mavi butona bas (ya da web panelinde "Sistemi Kur") → LED nabız gibi yanıp söner (KURULU) →
+kameranın önünde yüzünü göster → ekranda **ALARM - INSAN ALGILANDI**, LED hızlı yanıp söner, fotoğraf çekilir,
+web panelinde sayaç/grafik/galeri güncellenir. Yüzünü kapatıp sadece elini salla → "HAREKET VAR - insan yok",
+alarm verilmez. Çıkınca `app/rapor.py`.
 
 ## Haberleşme protokolü (115200 baud)
 | Yön | Mesaj | Anlamı |
@@ -71,9 +89,11 @@ LED hızlı yanıp söner, ekranda ALARM yazar, `veri/kareler/` içine fotoğraf
 | STM32 → PC | `BTN` | mavi butona basıldı |
 | STM32 → PC | `STATE:ARMED` / `STATE:DISARMED` | güncel durum |
 
-## Örnek MongoDB dokümanı
+## Örnek MongoDB dokümanları
 ```json
-{ "zaman": "2026-12-10T14:32:05", "tur": "hareket", "alan_orani": 0.0812, "nesne_sayisi": 2, "kare": "hareket_20261210_143205.jpg" }
+{ "zaman": "2026-12-11T08:44:54", "tur": "insan", "insan_sayisi": 1, "guven": 0.92, "alan_orani": 0.161, "kare": "insan_20261211_084454.jpg" }
+{ "zaman": "2026-12-11T08:33:42", "tur": "hareket", "alan_orani": 0.0732, "nesne_sayisi": 2, "kare": "hareket_20261211_083342.jpg" }
+{ "zaman": "2026-12-11T08:44:52", "tur": "kuruldu", "kaynak": "stm32" }
 ```
 Gerçek MongoDB kullanmak için: MongoDB Community Server kurun (varsayılan `localhost:27017`) ya da
 `$env:MONGO_URI="mongodb+srv://..."` ile Atlas adresi verin.

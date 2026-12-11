@@ -42,7 +42,7 @@ echo       Sanal ortam (venv) olusturuluyor ve kutuphaneler kuruluyor...
 "venv\Scripts\python.exe" -m pip install -r requirements.txt
 if errorlevel 1 (
   echo       Sabit surumler bu Python'a uymadi, uyumlu surumler kuruluyor...
-  "venv\Scripts\python.exe" -m pip install opencv-python pyserial pymongo montydb || goto hata_pip
+  "venv\Scripts\python.exe" -m pip install opencv-python pyserial pymongo montydb flask || goto hata_pip
 )
 echo       Kurulum tamam. Bir dahaki acilista bu adim atlanir.
 

@@ -1,61 +1,50 @@
 """Akıllı Güvenlik Kamerası - ana program.
 
-Kamera görüntüsünde hareket algılanır. Sistem STM32 kartındaki mavi USER butonu ile
-kurulur / devre dışı bırakılır. Sistem kuruluyken hareket görülürse:
-  * STM32'ye ALARM komutu gider -> karttaki yeşil LED (LD2) hızlı yanıp söner,
-  * hareketin fotoğrafı ./veri/kareler klasörüne kaydedilir,
-  * olay MongoDB'ye (NoSQL) doküman olarak yazılır.
+Kamera görüntüsünde hareket algılanır, hareket olduğunda yüz algılama ile "insan mı?" diye
+bakılır. Sistem STM32 kartındaki mavi USER butonu (veya web paneli / 'a' tuşu) ile kurulur.
+
+Sistem kuruluyken:
+  * İNSAN algılanırsa  -> STM32'ye ALARM komutu (LED hızlı yanıp söner), fotoğraf, MongoDB'ye "insan"
+  * Sadece HAREKET varsa (perde, ışık...) -> alarm YOK, fotoğraf + MongoDB'ye "hareket"
+Ayrıca tarayıcıda http://localhost:5000 adresinde canlı web paneli açılır.
 
 Kullanım:
-  python app/main.py            # gerçek kart (otomatik COM port bulur)
-  python app/main.py --sim      # kart takılı değilken simülasyon
-  python app/main.py --port COM5 --kamera 1
+  python app/main.py                 # gerçek kart (COM port otomatik bulunur)
+  python app/main.py --sim           # kart takılı değilken simülasyon ('b' = karttaki buton)
+  python app/main.py --her-harekette-alarm   # insan algılamadan, her harekette alarm
+  python app/main.py --web-yok       # web paneli açılmasın
 
-Tuşlar:  a = sistemi kur/çöz (PC'den)   b = buton simülasyonu (--sim)   q = çıkış
+Tuşlar:  a = sistemi kur/kapat   h = ısı haritası aç/kapa   b = buton (sim)   q = çıkış
 """
 import argparse
 import os
 import time
+import webbrowser
 from datetime import datetime
 
 import cv2
 
+import hud
+import web
+from algilama import HareketAlgilayici, InsanAlgilayici, IsiHaritasi, KameraOkuyucu
 from stm32_baglanti import SimSTM32, STM32Baglanti
 from veritabani import OlayKaydi
 
 KARE_KLASORU = os.path.join(os.path.dirname(__file__), "..", "veri", "kareler")
-
-
-class HareketAlgilayici:
-    """Arka plan çıkarma (MOG2) ile hareket eden bölgeleri bulur."""
-
-    def __init__(self, esik_orani=0.02):
-        self.arka_plan = cv2.createBackgroundSubtractorMOG2(history=300, varThreshold=40, detectShadows=False)
-        self.esik_orani = esik_orani  # görüntünün yüzde kaçı hareket ederse "hareket" sayılsın
-        self.cekirdek = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-
-    def isle(self, kare):
-        gri = cv2.GaussianBlur(cv2.cvtColor(kare, cv2.COLOR_BGR2GRAY), (21, 21), 0)
-        maske = self.arka_plan.apply(gri)
-        maske = cv2.morphologyEx(maske, cv2.MORPH_OPEN, self.cekirdek)
-        maske = cv2.dilate(maske, self.cekirdek, iterations=2)
-
-        oran = cv2.countNonZero(maske) / maske.size
-        kutular = []
-        konturlar, _ = cv2.findContours(maske, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        for k in konturlar:
-            if cv2.contourArea(k) > 800:
-                kutular.append(cv2.boundingRect(k))
-        return oran >= self.esik_orani, oran, kutular, maske
+PENCERE = "Guvenlik Kamerasi"
 
 
 def main():
-    ap = argparse.ArgumentParser(description="STM32 destekli hareket algılayan güvenlik kamerası")
+    ap = argparse.ArgumentParser(description="STM32 destekli akıllı güvenlik kamerası")
     ap.add_argument("--sim", action="store_true", help="STM32 olmadan simülasyon modunda çalış")
     ap.add_argument("--port", help="STM32 COM portu (örn. COM5). Verilmezse otomatik bulunur")
     ap.add_argument("--kamera", type=int, default=0, help="kamera numarası")
     ap.add_argument("--esik", type=float, default=0.02, help="hareket eşiği (0-1 arası oran)")
     ap.add_argument("--bekleme", type=float, default=5.0, help="iki alarm arası en az saniye")
+    ap.add_argument("--her-harekette-alarm", action="store_true", help="insan algılamayı kapat")
+    ap.add_argument("--web-port", type=int, default=5000)
+    ap.add_argument("--web-yok", action="store_true", help="web panelini başlatma")
+    ap.add_argument("--tarayici-acma", action="store_true", help="web panelini tarayıcıda otomatik açma")
     args = ap.parse_args()
 
     os.makedirs(KARE_KLASORU, exist_ok=True)
@@ -63,23 +52,49 @@ def main():
     print(f"[STM32] Bağlantı: {kart.port}")
     kayit = OlayKaydi()
 
-    kamera = cv2.VideoCapture(args.kamera, cv2.CAP_DSHOW) if os.name == "nt" else cv2.VideoCapture(args.kamera)
-    if not kamera.isOpened():
+    kamera = KameraOkuyucu(args.kamera)
+    if not kamera.acik_mi():
         raise SystemExit("Kamera açılamadı. --kamera 1 gibi başka bir numara deneyin.")
 
-    algilayici = HareketAlgilayici(args.esik)
+    hareket_alg = HareketAlgilayici(args.esik)
+    insan_alg = InsanAlgilayici()
+    insan_algilama = insan_alg.aktif and not args.her_harekette_alarm
+    isi = IsiHaritasi()
+    isi_acik = True
+
+    paylasim = web.Paylasim()
+    web_adresi = "kapali"
+    if not args.web_yok:
+        web_adresi = web.baslat(paylasim, kayit, KARE_KLASORU, args.web_port)
+        print(f"[WEB] Kontrol paneli: {web_adresi}")
+        if not args.tarayici_acma:
+            webbrowser.open(web_adresi)
+
+    # Bugünün sayıları veritabanından okunur, sonra canlı olarak artırılır
+    bugun = datetime.now().strftime("%Y-%m-%d")
+    sayilar = kayit.tur_sayilari(bugun)
+    bugun_alarm, bugun_hareket = sayilar.get("insan", 0), sayilar.get("hareket", 0)
+    son = kayit.son_olaylar(1, tur="insan")
+    son_alarm_str = son[0]["zaman"][11:19] if son and son[0]["zaman"].startswith(bugun) else ""
+
     kurulu = False
-    son_alarm = 0.0
-    ardisik = 0  # gürültüyü elemek için art arda hareketli kare sayısı
-    baslangic = time.time()
+    son_alarm = 0.0          # son alarmın zamanı (bekleme süresi için)
+    alarm_bitis = 0.0        # ekrandaki alarm efekti ne zamana kadar sürsün
+    son_hareket_kaydi = 0.0  # insansız hareket kaydı en fazla 10 sn'de bir
+    ardisik = 0              # gürültüyü elemek için art arda hareketli kare sayısı
+    yuzler, kare_no, kamera_no = [], 0, 0
+    baslangic = fps_zaman = time.time()
+    fps, fps_sayac = 0.0, 0
 
     while True:
-        ok, kare = kamera.read()
-        if not ok:
+        kare, kamera_no = kamera.oku(kamera_no)
+        if kare is None:
             print("Kameradan görüntü alınamadı.")
             break
+        simdi = time.time()
+        kare_no += 1
 
-        # --- STM32'den gelen mesajları işle ---
+        # --- STM32'den gelen mesajlar ---
         for mesaj in kart.mesajlar():
             print(f"[STM32] {mesaj}")
             if mesaj == "STATE:ARMED" and not kurulu:
@@ -89,44 +104,77 @@ def main():
                 kurulu = False
                 kayit.ekle("devre_disi", kaynak="stm32")
 
+        # --- Web panelinden gelen komutlar (Kur / Kapat) ---
+        while not paylasim.komutlar.empty():
+            komut = paylasim.komutlar.get_nowait()
+            print(f"[WEB] Komut: {komut}")
+            kart.gonder(komut)
+
         # --- Görüntü işleme ---
-        hareket, oran, kutular, maske = algilayici.isle(kare)
-        isinma = time.time() - baslangic < 2  # ilk 2 sn arka plan modeli öğreniyor
+        hareket, oran, kutular, maske = hareket_alg.isle(kare)
+        isinma = simdi - baslangic < 2  # ilk 2 sn arka plan modeli öğreniyor
         ardisik = ardisik + 1 if (hareket and not isinma) else 0
+        if not isinma:
+            isi.ekle(maske)
+        if insan_alg.aktif and kare_no % 2 == 0:  # yüz algılama her 2 karede bir (hız için)
+            yuzler = insan_alg.bul(kare)
+        insan_var = len(yuzler) > 0
 
-        for (x, y, w, h) in kutular:
-            cv2.rectangle(kare, (x, y), (x + w, y + h), (0, 0, 255) if kurulu else (0, 200, 255), 2)
+        # --- Alarm kararı ---
+        sadece_hareket = False
+        if kurulu and ardisik >= 3:
+            if (insan_var or not insan_algilama) and simdi - son_alarm > args.bekleme:
+                son_alarm = simdi
+                alarm_bitis = simdi + 3
+                kart.gonder("ALARM")
+                dosya = datetime.now().strftime("insan_%Y%m%d_%H%M%S.jpg")
+                cv2.imwrite(os.path.join(KARE_KLASORU, dosya), kare)
+                guven = max((y[4] for y in yuzler), default=0.0)
+                kayit.ekle("insan", insan_sayisi=len(yuzler), guven=round(guven, 3),
+                           alan_orani=round(oran, 4), kare=dosya)
+                bugun_alarm += 1
+                son_alarm_str = datetime.now().strftime("%H:%M:%S")
+                print(f"[ALARM] İnsan algılandı ({len(yuzler)} kişi) -> {dosya}")
+            elif not insan_var and insan_algilama:
+                sadece_hareket = True
+                if simdi - son_hareket_kaydi > 10:
+                    son_hareket_kaydi = simdi
+                    dosya = datetime.now().strftime("hareket_%Y%m%d_%H%M%S.jpg")
+                    cv2.imwrite(os.path.join(KARE_KLASORU, dosya), kare)
+                    kayit.ekle("hareket", alan_orani=round(oran, 4), nesne_sayisi=len(kutular), kare=dosya)
+                    bugun_hareket += 1
+                    print(f"[HAREKET] İnsan yok, alarm verilmedi (oran={oran:.3f})")
 
-        if kurulu and ardisik >= 3 and time.time() - son_alarm > args.bekleme:
-            son_alarm = time.time()
-            dosya = datetime.now().strftime("hareket_%Y%m%d_%H%M%S.jpg")
-            cv2.imwrite(os.path.join(KARE_KLASORU, dosya), kare)
-            kart.gonder("ALARM")
-            kayit.ekle("hareket", alan_orani=round(oran, 4), nesne_sayisi=len(kutular), kare=dosya)
-            print(f"[ALARM] Hareket! oran={oran:.3f} -> {dosya}")
-
-        # --- Ekran bilgileri ---
-        durum = "KURULU" if kurulu else "DEVRE DISI"
-        renk = (0, 0, 255) if kurulu else (0, 200, 0)
-        cv2.putText(kare, f"Sistem: {durum}", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, renk, 2)
-        cv2.putText(kare, f"Hareket orani: {oran*100:.1f}%", (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
-        cv2.putText(kare, f"VT: {kayit.motor}  Port: {kart.port}", (10, kare.shape[0] - 15),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 0), 1)
-        if time.time() - son_alarm < 1.5:
-            cv2.putText(kare, "ALARM!", (kare.shape[1] - 160, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 255), 3)
-
-        cv2.imshow("Guvenlik Kamerasi", kare)
-        cv2.imshow("Hareket Maskesi", cv2.resize(maske, (320, 240)))
+        # --- Ekran ---
+        fps_sayac += 1
+        if simdi - fps_zaman >= 1:
+            fps, fps_sayac, fps_zaman = fps_sayac / (simdi - fps_zaman), 0, simdi
+        durum = {
+            "kurulu": kurulu, "kutular": kutular, "yuzler": yuzler, "insan_var": insan_var,
+            "alarm_aktif": simdi < alarm_bitis, "sadece_hareket": sadece_hareket and simdi >= alarm_bitis,
+            "port": kart.port, "kart_bagli": True, "vt": kayit.motor, "insan_algilama": insan_algilama,
+            "bugun_alarm": bugun_alarm, "bugun_hareket": bugun_hareket, "son_alarm": son_alarm_str,
+            "oran": oran, "web": web_adresi.replace("http://", ""), "fps": fps,
+        }
+        goruntu = isi.ciz(kare) if isi_acik else kare.copy()  # kare değişmesin: fotoğraflar temiz kalsın
+        ekran = hud.birlestir(goruntu, durum)
+        cv2.imshow(PENCERE, ekran)
+        if not args.web_yok and kare_no % 2 == 0:
+            ok_jpg, jpg = cv2.imencode(".jpg", ekran, [cv2.IMWRITE_JPEG_QUALITY, 75])
+            if ok_jpg:
+                paylasim.guncelle(jpg.tobytes(), {k: v for k, v in durum.items() if k not in ("kutular", "yuzler")})
 
         tus = cv2.waitKey(1) & 0xFF
         if tus == ord("q"):
             break
         elif tus == ord("a"):
             kart.gonder("DISARM" if kurulu else "ARM")
+        elif tus == ord("h"):
+            isi_acik = not isi_acik
         elif tus == ord("b") and isinstance(kart, SimSTM32):
             kart.buton_bas()
 
-    kamera.release()
+    kamera.kapat()
     cv2.destroyAllWindows()
     kart.kapat()
 

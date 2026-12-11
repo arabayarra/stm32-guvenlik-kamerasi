@@ -4,8 +4,16 @@
 Sunucu yoksa MontyDB'ye geçer: MontyDB, MongoDB ile aynı API'yi kullanan, sunucu
 gerektirmeyen gömülü bir doküman veri tabanıdır. Veriler ./veri/montydb klasöründe saklanır.
 Böylece proje hem MongoDB kurulu bilgisayarda hem de lab bilgisayarında çalışır.
+
+Olay türleri (dokümandaki "tur" alanı):
+  insan       -> sistem kuruluyken insan algılandı, ALARM verildi
+  hareket     -> hareket var ama insan yok (perde, ışık vb.), alarm verilmedi
+  kuruldu     -> sistem kuruldu (buton / klavye / web paneli)
+  devre_disi  -> sistem kapatıldı
 """
 import os
+import threading
+from collections import Counter
 from datetime import datetime
 
 VT_ADI = "guvenlik_kamerasi"
@@ -33,31 +41,45 @@ def baglan(uri=None):
 
 
 class OlayKaydi:
-    """Olayları (hareket, kurma, devre dışı bırakma) dokümanlar halinde saklar."""
+    """Olayları dokümanlar halinde saklar. Kamera döngüsü ve web paneli aynı anda
+    kullandığı için tüm işlemler bir kilit (lock) ile sıraya alınır."""
 
     def __init__(self, uri=None):
         self.kol, self.motor = baglan(uri)
+        self.kilit = threading.Lock()
 
     def ekle(self, tur, **alanlar):
         dokuman = {"zaman": datetime.now().isoformat(timespec="seconds"), "tur": tur, **alanlar}
-        self.kol.insert_one(dokuman)
+        with self.kilit:
+            self.kol.insert_one(dict(dokuman))
         return dokuman
 
-    def son_olaylar(self, adet=10):
-        belgeler = list(self.kol.find({}, {"_id": 0}))
+    def _hepsi(self, sorgu=None):
+        with self.kilit:
+            return list(self.kol.find(sorgu or {}, {"_id": 0}))
+
+    def son_olaylar(self, adet=10, tur=None):
+        belgeler = self._hepsi({"tur": tur} if tur else None)
         belgeler.sort(key=lambda d: d["zaman"], reverse=True)
         return belgeler[:adet]
 
-    def tur_sayilari(self):
-        sayac = {}
-        for d in self.kol.find({}, {"tur": 1}):
-            sayac[d["tur"]] = sayac.get(d["tur"], 0) + 1
-        return sayac
+    def tur_sayilari(self, tarih=None):
+        sayac = Counter()
+        for d in self._hepsi():
+            if tarih is None or d["zaman"].startswith(tarih):
+                sayac[d["tur"]] += 1
+        return dict(sayac)
 
     def hareketler(self, tarih=None):
-        """tarih='2026-12-10' verilirse sadece o güne ait hareket olaylarını getirir."""
-        sorgu = {"tur": "hareket"}
-        belgeler = list(self.kol.find(sorgu, {"_id": 0}))
+        """İnsan alarmları + insansız hareketler. tarih='2026-12-10' verilirse o güne ait olanlar."""
+        belgeler = [d for d in self._hepsi() if d["tur"] in ("insan", "hareket")]
         if tarih:
             belgeler = [b for b in belgeler if b["zaman"].startswith(tarih)]
         return belgeler
+
+    def saatlik(self, tarih):
+        """O gün için saat saat {saat: {'insan': n, 'hareket': n}} döndürür (web grafiği için)."""
+        sonuc = {f"{s:02d}": {"insan": 0, "hareket": 0} for s in range(24)}
+        for d in self.hareketler(tarih):
+            sonuc[d["zaman"][11:13]][d["tur"]] += 1
+        return sonuc

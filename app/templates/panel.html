@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Akıllı Güvenlik Kamerası - Kontrol Paneli</title>
+<style>
+  :root {
+    --bg: #0f1216; --kart: #181c22; --kenar: #262c35; --yazi: #e8ebef; --soluk: #8a94a3;
+    --kirmizi: #e5484d; --yesil: #46a758; --sari: #f5b83d; --mavi: #4c8dff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--yazi);
+         font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 14px; padding: 14px 24px;
+           border-bottom: 1px solid var(--kenar); background: #12161b; }
+  header h1 { font-size: 18px; margin: 0; font-weight: 600; letter-spacing: .3px; }
+  header .alt { color: var(--soluk); font-size: 12px; }
+  .bosluk { flex: 1; }
+  #saat { font-variant-numeric: tabular-nums; color: var(--soluk); }
+  .rozet { padding: 4px 12px; border-radius: 999px; font-weight: 600; font-size: 12px; letter-spacing: .4px; }
+  .rozet.kurulu { background: rgba(229,72,77,.15); color: var(--kirmizi); border: 1px solid var(--kirmizi); }
+  .rozet.kapali { background: rgba(70,167,88,.15); color: var(--yesil); border: 1px solid var(--yesil); }
+  main { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(280px, 1fr); gap: 18px; padding: 18px 24px; }
+  .kart { background: var(--kart); border: 1px solid var(--kenar); border-radius: 12px; padding: 16px; }
+  .kart h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--soluk);
+             margin: 0 0 12px; font-weight: 600; }
+  .video { position: relative; padding: 0; overflow: hidden; }
+  .video img { display: block; width: 100%; background: #000; aspect-ratio: 910/480; object-fit: contain; }
+  .video .canli { position: absolute; top: 12px; left: 12px; background: var(--kirmizi); color: #fff;
+                  font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 4px; letter-spacing: 1px; }
+  .alarm-bant { display: none; background: var(--kirmizi); color: #fff; text-align: center; font-weight: 700;
+                padding: 10px; letter-spacing: 1px; animation: yanip 0.8s infinite; }
+  @keyframes yanip { 50% { opacity: .45; } }
+  .sag { display: flex; flex-direction: column; gap: 18px; }
+  .istatistik { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .kutu { background: #1e232a; border-radius: 10px; padding: 12px; }
+  .kutu .etiket { color: var(--soluk); font-size: 12px; }
+  .kutu .deger { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .kutu .deger.kucuk { font-size: 16px; }
+  .butonlar { display: flex; gap: 10px; margin-top: 12px; }
+  button { flex: 1; border: 0; border-radius: 10px; padding: 12px; font-weight: 700; font-size: 14px;
+           cursor: pointer; color: #fff; transition: transform .08s, opacity .2s; }
+  button:active { transform: scale(.97); }
+  button:disabled { opacity: .35; cursor: default; }
+  #kur { background: var(--kirmizi); } #kapat { background: var(--yesil); }
+  .bilgi { color: var(--soluk); font-size: 12px; margin-top: 10px; }
+  .alt-izgara { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 18px; padding: 0 24px 24px; }
+  canvas { width: 100%; height: 220px; display: block; }
+  .lejant { display: flex; gap: 16px; color: var(--soluk); font-size: 12px; margin-top: 8px; }
+  .lejant span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px;
+                         margin-right: 6px; vertical-align: -1px; background: var(--r); }
+  .galeri { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+  .galeri figure { margin: 0; background: #1e232a; border-radius: 8px; overflow: hidden; }
+  .galeri img { width: 100%; aspect-ratio: 4/3; object-fit: cover; display: block; cursor: zoom-in; }
+  .galeri figcaption { padding: 6px 8px; font-size: 11px; color: var(--soluk); display: flex; justify-content: space-between; }
+  .bos { color: var(--soluk); font-style: italic; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td, th { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--kenar); }
+  th { color: var(--soluk); font-weight: 600; font-size: 12px; }
+  .tur { font-weight: 600; font-size: 12px; padding: 2px 8px; border-radius: 4px; }
+  .tur.insan { color: var(--kirmizi); background: rgba(229,72,77,.12); }
+  .tur.hareket { color: var(--sari); background: rgba(245,184,61,.12); }
+  .tur.kuruldu { color: var(--mavi); background: rgba(76,141,255,.12); }
+  .tur.devre_disi { color: var(--yesil); background: rgba(70,167,88,.12); }
+  #buyuk { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: none; align-items: center;
+           justify-content: center; cursor: zoom-out; z-index: 10; }
+  #buyuk img { max-width: 92vw; max-height: 92vh; border-radius: 8px; }
+  @media (max-width: 900px) { main, .alt-izgara { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Akıllı Güvenlik Kamerası</h1>
+    <div class="alt">NUCLEO-G491RE · OpenCV · MongoDB — kontrol paneli</div>
+  </div>
+  <div class="bosluk"></div>
+  <span id="rozet" class="rozet kapali">SİSTEM KAPALI</span>
+  <span id="saat"></span>
+</header>
+
+<div id="alarmBant" class="alarm-bant">⚠ ALARM — İNSAN ALGILANDI</div>
+
+<main>
+  <section class="kart video">
+    <span class="canli">● CANLI</span>
+    <img src="/video" alt="Canlı kamera görüntüsü">
+  </section>
+
+  <div class="sag">
+    <section class="kart">
+      <h2>Durum</h2>
+      <div class="istatistik">
+        <div class="kutu"><div class="etiket">Bugün alarm</div><div class="deger" id="alarm">0</div></div>
+        <div class="kutu"><div class="etiket">Bugün hareket</div><div class="deger" id="hareket">0</div></div>
+        <div class="kutu"><div class="etiket">Son alarm</div><div class="deger kucuk" id="sonAlarm">-</div></div>
+        <div class="kutu"><div class="etiket">STM32</div><div class="deger kucuk" id="kart">-</div></div>
+      </div>
+      <div class="butonlar">
+        <button id="kur" onclick="komut('ARM')">Sistemi Kur</button>
+        <button id="kapat" onclick="komut('DISARM')">Sistemi Kapat</button>
+      </div>
+      <div class="bilgi">Butonlar komutu STM32 kartına gönderir; kart onaylayınca durum değişir.
+        Karttaki mavi buton da aynı işi yapar. Veritabanı: <b id="vt">-</b></div>
+    </section>
+
+    <section class="kart">
+      <h2>Olay türleri (tüm zamanlar)</h2>
+      <table id="turler"></table>
+    </section>
+  </div>
+</main>
+
+<div class="alt-izgara">
+  <section class="kart">
+    <h2>Bugün saat saat hareket</h2>
+    <canvas id="grafik"></canvas>
+    <div class="lejant"><span style="--r: var(--kirmizi)">İnsan (alarm)</span><span style="--r: var(--sari)">Hareket (insan yok)</span></div>
+  </section>
+  <section class="kart">
+    <h2>Son olaylar</h2>
+    <table><thead><tr><th>Zaman</th><th>Tür</th><th>Ayrıntı</th></tr></thead><tbody id="olaylar"></tbody></table>
+  </section>
+  <section class="kart" style="grid-column: 1 / -1">
+    <h2>Alarm fotoğrafları</h2>
+    <div class="galeri" id="galeri"><div class="bos">Henüz fotoğraf yok.</div></div>
+  </section>
+</div>
+
+<div id="buyuk" onclick="this.style.display='none'"><img alt=""></div>
+
+<script>
+const TUR_ADI = { insan: "İnsan alarmı", hareket: "Hareket", kuruldu: "Kuruldu", devre_disi: "Kapatıldı" };
+const $ = (id) => document.getElementById(id);
+
+setInterval(() => { $("saat").textContent = new Date().toLocaleString("tr-TR"); }, 1000);
+
+async function durumGetir() {
+  try {
+    const d = await (await fetch("/api/durum")).json();
+    const kurulu = !!d.kurulu;
+    $("rozet").textContent = kurulu ? "SİSTEM KURULU" : "SİSTEM KAPALI";
+    $("rozet").className = "rozet " + (kurulu ? "kurulu" : "kapali");
+    $("kur").disabled = kurulu; $("kapat").disabled = !kurulu;
+    $("alarm").textContent = d.bugun_alarm ?? 0;
+    $("hareket").textContent = d.bugun_hareket ?? 0;
+    $("sonAlarm").textContent = d.son_alarm || "-";
+    $("kart").textContent = d.port || "-";
+    $("kart").style.color = d.kart_bagli ? "var(--yesil)" : "var(--kirmizi)";
+    $("vt").textContent = d.vt || "-";
+    $("alarmBant").style.display = d.alarm_aktif ? "block" : "none";
+  } catch (e) { $("kart").textContent = "bağlantı yok"; }
+}
+
+async function komut(k) {
+  await fetch("/api/komut", { method: "POST", headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ komut: k }) });
+  setTimeout(durumGetir, 400);
+}
+
+function grafikCiz(saatler) {
+  const c = $("grafik"), dpr = window.devicePixelRatio || 1;
+  const W = c.clientWidth, H = c.clientHeight;
+  c.width = W * dpr; c.height = H * dpr;
+  const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
+  const anahtarlar = Object.keys(saatler).sort();
+  const enCok = Math.max(1, ...anahtarlar.map(s => saatler[s].insan + saatler[s].hareket));
+  const sol = 28, alt = 22, genis = (W - sol) / 24;
+  g.font = "11px Segoe UI"; g.fillStyle = "#8a94a3"; g.strokeStyle = "#262c35";
+  for (let i = 0; i <= 4; i++) {
+    const y = (H - alt) * (1 - i / 4);
+    g.beginPath(); g.moveTo(sol, y); g.lineTo(W, y); g.stroke();
+    g.fillText(Math.round(enCok * i / 4), 2, y + 4);
+  }
+  const simdi = new Date().getHours();
+  anahtarlar.forEach((s, i) => {
+    const x = sol + i * genis + genis * 0.15, w = genis * 0.7;
+    const hI = (H - alt) * saatler[s].insan / enCok, hH = (H - alt) * saatler[s].hareket / enCok;
+    g.fillStyle = "#f5b83d"; g.fillRect(x, H - alt - hH, w, hH);
+    g.fillStyle = "#e5484d"; g.fillRect(x, H - alt - hH - hI, w, hI);
+    if (i % 3 === 0 || i === simdi) {
+      g.fillStyle = i === simdi ? "#e8ebef" : "#8a94a3";
+      g.fillText(s, x - 2, H - 6);
+    }
+  });
+}
+
+async function verileriGetir() {
+  const s = await (await fetch("/api/saatlik")).json();
+  grafikCiz(s.saatler);
+  $("turler").innerHTML = Object.entries(s.turler).sort((a, b) => b[1] - a[1])
+    .map(([t, n]) => `<tr><td><span class="tur ${t}">${TUR_ADI[t] || t}</span></td><td style="text-align:right"><b>${n}</b></td></tr>`).join("")
+    || `<tr><td class="bos">Kayıt yok</td></tr>`;
+
+  const olaylar = await (await fetch("/api/olaylar?adet=12")).json();
+  $("olaylar").innerHTML = olaylar.map(o => {
+    const ay = o.tur === "insan" ? `${o.insan_sayisi || 1} kişi, güven %${Math.round((o.guven || 0) * 100)}`
+             : o.tur === "hareket" ? `oran %${((o.alan_orani || 0) * 100).toFixed(1)}`
+             : (o.kaynak || "");
+    return `<tr><td>${o.zaman.replace("T", " ").slice(5)}</td><td><span class="tur ${o.tur}">${TUR_ADI[o.tur] || o.tur}</span></td><td>${ay}</td></tr>`;
+  }).join("") || `<tr><td colspan="3" class="bos">Henüz olay yok.</td></tr>`;
+
+  const fotolar = await (await fetch("/api/fotograflar")).json();
+  if (fotolar.length) {
+    $("galeri").innerHTML = fotolar.map(f => `<figure><img src="/kareler/${f.kare}" onclick="buyut(this.src)" loading="lazy">
+      <figcaption><span>${f.zaman.slice(11)}</span><span class="tur ${f.tur}">${TUR_ADI[f.tur] || f.tur}</span></figcaption></figure>`).join("");
+  }
+}
+
+function buyut(src) { const b = $("buyuk"); b.querySelector("img").src = src; b.style.display = "flex"; }
+
+durumGetir(); verileriGetir();
+setInterval(durumGetir, 1000);
+setInterval(verileriGetir, 4000);
+window.addEventListener("resize", verileriGetir);
+</script>
+</body>
+</html>
